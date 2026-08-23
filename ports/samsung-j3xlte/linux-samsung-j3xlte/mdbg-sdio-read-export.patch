@@ -1,0 +1,11 @@
+--- a/drivers/misc/mdbg/mdbg_sdio.c	2026-08-23 01:55:50.460255777 -0300
++++ b/drivers/misc/mdbg/mdbg_sdio.c	2026-08-23 01:55:50.461606810 -0300
+@@ -33,7 +33,7 @@
+ /*******************************************************/
+ /***********Local Functions Declaration************/
+ /*******************************************************/
+-LOCAL void mdbg_sdio_read(void);
++PUBLIC void mdbg_sdio_read(void);
+ LOCAL MDBG_SIZE_T mdbg_sdio_write(char* buff, MDBG_SIZE_T len,uint32 chn);
+ 
+ /*******************************************************/

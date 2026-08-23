@@ -1,0 +1,28 @@
+# Archived: unmaintained
+# Reference: <https://postmarketos.org/devicepkg>
+maintainer=""
+pkgname=device-samsung-j3xlte
+pkgdesc="Samsung Galaxy J3 2016 (SM-J320M)"
+pkgver=1
+pkgrel=0
+url="https://postmarketos.org"
+license="MIT"
+arch="armv7"
+options="!check !archcheck"
+depends="postmarketos-base linux-samsung-j3xlte mkbootimg mdss-fb-init-hack soc-sprd-audio-sc8830"
+makedepends="devicepkg-dev"
+source="deviceinfo kernel-cmdline.conf"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+}
+
+
+sha512sums="
+7cb19d1d6510c8f950a110da96d49a1e1d35e7a289547dd88380231d50a765d94db9a0a3a816c8cebbb05e049df86e86fad97f80bcd8d93d0532feb9d6420ef3  deviceinfo
+41dd6dbff0ea7cfa308dc533b6c0b85cf280a89e23017e573e263f67e9802c77a0a795f3e163624f96ee7d404450b88d9aaaa599fb2ac4f136f36c18a42be1a4  kernel-cmdline.conf
+"
