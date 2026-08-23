@@ -381,13 +381,78 @@ Open `http://PHONE_IP:3000` and complete the wizard. Port 3000 only exists durin
 afterwards the interface moves to the port you chose. Seeing `NetworkError` in the browser
 at that moment is the expected result of that move, not a failure.
 
-**Turn off the query log** in Settings, General. It writes thousands of lines per day, and
-phone storage cannot be replaced when it wears out. Keep statistics on: they are aggregated
-and cheap.
+**Tune what the wizard left behind.** The resulting configuration works, but it is not what
+you want on a phone. Stop the service, edit `/var/lib/adguardhome/AdGuardHome.yaml`, start
+it again. The keys that matter:
+
+```yaml
+dns:
+  upstream_dns:
+    - https://dns.quad9.net/dns-query  # "secured": malware blocklist + DNSSEC validation
+    - tls://dns.quad9.net              # same operator over DoT, survives DoH being blocked
+  fallback_dns:                        # plain, used only when the encrypted ones fail
+    - 9.9.9.9
+    - 149.112.112.112
+  bootstrap_dns: [9.9.9.9, 149.112.112.112, 2620:fe::fe, 2620:fe::9]
+  enable_dnssec: true
+  cache_size: 33554432                 # 32 MB; the 4 MB default is nothing
+  cache_ttl_min: 60                    # keeps TTL-5s records from hammering the upstream
+  cache_optimistic: true               # answer from stale cache, refresh in background
+  ratelimit: 100                       # the default 20 returns SERVFAIL on heavy pages
+  allowed_clients:                     # not optional, see below
+    - 127.0.0.0/8
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10                    # Tailscale
+querylog:
+  enabled: true
+  file_enabled: false                  # in RAM only
+  size_memory: 5000
+  interval: 6h
+```
+
+The wizard's default upstream, `dns10.quad9.net`, is Quad9's *unsecured* endpoint: no
+malware blocking, no DNSSEC validation. `dns.quad9.net` gives you both and costs nothing.
+A single upstream is also a single point of failure, hence the second one and the plain
+fallback, which only gets used when the encrypted pair is unreachable.
+
+**The query log is not the problem, the disk writes are.** Every guide tells you to turn it
+off, and then you have no way to answer "why doesn't this site load" on the one evening it
+matters. Keep it enabled with `file_enabled: false`: the last few thousand queries stay in
+RAM and nothing touches the flash. Statistics can keep writing, they are aggregated and cheap.
+
+**Your phone is an open resolver until you say otherwise.** An empty `allowed_clients`
+means everyone, and a phone on IPv6 normally holds a *globally routable* address, so port
+53 answers the internet regardless of what you did or did not forward on IPv4. That is a
+DNS amplification reflector with your name on it, and nothing in the interface will hint at
+it. Restricting the list to private ranges plus your Tailscale CGNAT range closes it in one
+paste. If you also want IPv6 clients on the LAN, add your ISP-delegated prefix, and know
+that it stops working the day your ISP changes it.
+
+**Two blocklists past the built-in one are enough.** Keep the AdGuard DNS filter, add
+[HaGeZi's Pro list](https://github.com/hagezi/dns-blocklists) and the Threat Intelligence
+Feeds (Mini). That is about 12 MB of rules and costs roughly 50 MB of RAM, which the phone
+has. More lists mainly buy you false positives.
+
+Verify before you trust it, then check that nothing important broke:
+
+```sh
+dig @PHONE_IP doubleclick.net +short   # 0.0.0.0
+dig @PHONE_IP cloudflare.com +dnssec   # flags must include "ad"
+dig @PHONE_IP dnssec-failed.org        # SERVFAIL, proving validation really runs
+```
+
+Then loop your own critical domains through `dig @PHONE_IP` and look for `0.0.0.0`: your
+bank, your government portal, your delivery apps, whatever the household actually uses.
+Finding a false positive now takes a minute; finding it when someone is paying a bill costs
+you the whole setup.
 
 Then point your router's DHCP at the phone: set both primary and secondary DNS to its
 address. Use the same address twice rather than adding a public resolver, otherwise clients
 alternate between them and blocking works only half the time, which is miserable to debug.
+The one worthwhile second address is another phone running this identical configuration, see
+[Optional: a second DNS node](#optional-a-second-dns-node).
 
 **The IPv6 trap.** Most routers advertise *themselves* as an IPv6 DNS server via Router
 Advertisement, and clients prefer IPv6. Your blocking is then bypassed silently while
@@ -413,7 +478,10 @@ can change without warning.
 
 **Know the tradeoff.** The phone is now a single point of failure for name resolution. If
 it goes down, nothing on the network resolves and it looks like the internet died. Recovery
-is one field in the router, but tell the household first.
+is one field in the router, but tell the household first. The phone resolves through itself
+too, so every AdGuard restart is a couple of seconds with no DNS for the services running
+on it. If that bothers you, add a public resolver as a second `nameserver` in the phone's
+`/etc/resolv.conf`, and expect DHCP to overwrite it eventually.
 
 ## Step 12: Remote access
 
@@ -592,6 +660,109 @@ Measure the real throughput while you are at it:
 dd if=/dev/zero bs=1M count=200 | ssh -o Compression=no user@PHONE_IP \
   'dd of=/srv/nas/speedtest.bin bs=1M'
 ```
+
+## Optional: a second DNS node
+
+Step 11 leaves you with one resolver for the whole house, so every reboot of the main phone
+is a few minutes of "the internet is down". A second phone running the *same* AdGuard
+configuration removes that, and resolving names is the one job a small, old phone still does
+well: a few MB of RAM, no disk to speak of, no CPU.
+
+This section was written on a Galaxy J3 2016 sitting next to the S10+. It is a second node,
+not a cluster: no orchestrator, no shared storage, no failover logic. Two independent
+resolvers with identical rules is all a DNS client can actually use.
+
+**First check that your phone has a port, because "J3 2016" is four different phones.** Boot
+it into Android, enable USB debugging, and ask the device itself:
+
+```sh
+adb shell getprop ro.product.device
+```
+
+| Answer | postmarketOS port | What it means |
+|---|---|---|
+| `j3ltetw` | `device/testing`, aarch64 | SM-J320YZ, Snapdragon 410, mainline kernel, flashes with `fastboot` |
+| `j3xnlte` | `device/archived`, armv7 | SM-J320F/FN, Exynos 3475, downstream; move it into `device/testing/` as in Step 1 |
+| anything else | none | stop here, unless porting a device yourself is the project you wanted |
+
+The number on the box (SM-J320…) is not enough: the same marketing name shipped with three
+different SoCs and two CPU architectures. `ro.product.device` is the only answer that
+matches a `pmaports` folder. On an `armv7` device every command below is unchanged, the
+packages simply come from the `armv7` repository.
+
+Then run Steps 1 to 8 on the second phone and stop there. It needs postmarketOS, WiFi, a
+reserved address and SSH. It does not need Samba, filebrowser, netdata or restic: the whole
+point is that this node stays boring enough to forget about.
+
+**Install AdGuard, but do not run the setup wizard.** Copy the primary's configuration
+instead, which is the only way the two blocklists are guaranteed to be identical, and which
+carries over `allowed_clients`, the upstreams and the DNSSEC settings for free:
+
+```sh
+sudo apk add adguardhome
+sudo rc-update add adguardhome default
+```
+
+```sh
+# on the primary phone
+sudo install -m 644 -o $USER /var/lib/adguardhome/AdGuardHome.yaml /tmp/ag.yaml
+scp /tmp/ag.yaml user@SECOND_PHONE_IP:/tmp/ag.yaml && rm /tmp/ag.yaml
+```
+
+```sh
+# on the second phone
+sudo rc-service adguardhome stop 2>/dev/null
+sudo cp /tmp/ag.yaml /var/lib/adguardhome/AdGuardHome.yaml
+sudo chown "$(stat -c '%U:%G' /var/lib/adguardhome)" /var/lib/adguardhome/AdGuardHome.yaml
+sudo chmod 600 /var/lib/adguardhome/AdGuardHome.yaml
+sudo rc-service adguardhome start
+```
+
+The `stat` call copies whatever user the package created rather than assuming its name, and
+the web interface comes up on the same port with the same password, because the bcrypt hash
+travels inside the file. One key is worth checking after the copy:
+
+```sh
+grep -A2 bind_hosts /var/lib/adguardhome/AdGuardHome.yaml   # 0.0.0.0, not the primary's IP
+dig @SECOND_PHONE_IP doubleclick.net +short                 # 0.0.0.0
+dig @SECOND_PHONE_IP dnssec-failed.org                      # SERVFAIL
+```
+
+Now set the second address as the secondary DNS in your router's DHCP, replacing the
+duplicate from Step 11. **Clients do not fail over in order, they use both.** Every resolver
+on the network will send a share of its queries to each address, in whatever proportion it
+feels like, and that is fine as long as both phones answer identically. It is also exactly
+why the configuration is copied rather than recreated: two nodes with different blocklists
+give you ads and broken sites roughly half the time, on a schedule nobody can reproduce.
+That failure mode costs more evenings than the outage it was meant to prevent.
+
+**Blocklists stay in sync on their own, configuration does not.** Each node downloads the
+HaGeZi lists straight from the source on its own timer, so rule updates need nothing from
+you. Anything you click in the primary's interface, though — a new list, an upstream, a
+rewrite, an exception for a false positive — lives only there until you repeat the copy
+above. Three `scp` runs a year is less machinery to maintain than a sync daemon, so the drift
+check is a loop rather than a service. Run it from the desktop after any change:
+
+```sh
+for d in doubleclick.net googleadservices.com graph.facebook.com cloudflare.com YOUR_BANK; do
+  printf '%-26s %-16s %s\n' "$d" \
+    "$(dig @PRIMARY_IP +short "$d" | tail -1)" \
+    "$(dig @SECOND_PHONE_IP +short "$d" | tail -1)"
+done
+```
+
+Any row where the two columns disagree is the configurations having diverged. Keep your own
+critical domains in that list, not just ad servers: the answer you care about is the one
+where the primary says a real address and the secondary says `0.0.0.0`.
+
+Step 14 applies here too. This phone is plugged in permanently and will swell just as
+happily as the other one.
+
+**Why this is not a cluster.** A k3s agent wants around half of the 1.5 GB this phone has,
+to schedule containers that the main phone already runs with RAM to spare, and every node to
+node hop would cross the J3's 2.4 GHz radio while the S10+ has 5 GHz. You would pay
+orchestration overhead for negative capacity. Old phones are worth adding as second copies
+of small, stateless services — DNS, and little else — not as a compute pool.
 
 ## Notes
 
