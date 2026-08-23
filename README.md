@@ -767,6 +767,15 @@ where the primary says a real address and the secondary says `0.0.0.0`.
 Step 14 applies here too. This phone is plugged in permanently and will swell just as
 happily as the other one.
 
+**If the second phone has no port, you may have to write one.** That is a different size
+of project, and [ports/samsung-j3xlte](ports/samsung-j3xlte) documents one end to end: a
+Galaxy J3 2016 that needed its own aports, a WiFi driver restored from another vendor
+tree, and four separate boot failures before it came up. Read it before deciding whether
+your spare phone is worth the weekend.
+
+Once the node is reachable, [scripts/second-node.sh](scripts/second-node.sh) installs all
+three jobs in one run.
+
 **Why this is not a cluster.** A k3s agent wants around half of the 1.5 GB this phone has,
 to schedule containers that the main phone already runs with RAM to spare, and every node to
 node hop would cross the J3's 2.4 GHz radio while the S10+ has 5 GHz. You would pay
@@ -847,8 +856,11 @@ everything with it. Step 15 covers this, and the part people skip is testing the
 docs/
   technical-plan.md     mainline vs downstream analysis, topology, phases
   boot-recovery.md      bootloop diagnosis and flashing techniques
+ports/
+  samsung-j3xlte/       unofficial postmarketOS port for a second phone (SM-J320M)
 scripts/
   wifi-setup.sh         connects the device to WiFi (passphrase hashed locally)
+  second-node.sh        sets a second phone up as watchdog, VPN door and backup DNS
   recovery/             scripts for catching connectivity windows on an unstable device
     inject-key.sh       installs your SSH key, fixing StrictModes permissions
     probe.sh            dumps privilege, partition and hung-task state
