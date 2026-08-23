@@ -1,0 +1,10 @@
+#!/bin/sh
+# Cap the charge so a phone that lives plugged in does not swell.
+#
+# This kernel has no batt_full_capacity like the S10 does; the Samsung retail
+# "store mode" is the equivalent knob. sec_battery.c stops charging at
+# STORE_MODE_CHARGING_MAX (70) and resumes at STORE_MODE_CHARGING_MIN (60),
+# so the battery cycles in that band instead of sitting at 100%.
+# Writing 0 removes the cap.
+echo 1 > /sys/class/power_supply/battery/store_mode
+exit 0

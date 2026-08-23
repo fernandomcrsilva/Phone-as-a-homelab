@@ -178,6 +178,14 @@ setcap cap_net_bind_service=+eip /usr/bin/adguardhome
 `supervise-daemon`, which loses `tailscaled` immediately on this build.
 `start-stop-daemon` with `command_background` keeps it running.
 
+**The charge cap is `store_mode`, not `batt_full_capacity`.** This kernel has no
+`batt_full_capacity`; the Samsung retail switch does the same job. With
+`store_mode=1`, `sec_battery.c` stops charging at `STORE_MODE_CHARGING_MAX` and
+resumes at `STORE_MODE_CHARGING_MIN` — 70 and 60 here, since
+`CONFIG_CHARGING_VZWCONCEPT` is off, which would make it 35/30 instead. The cut
+only fires while the status is `Charging`, so a battery already sitting at 100%
+drifts down on its own before the band takes over.
+
 **Do not blank the framebuffer while `msm-fb-refresher` runs.** It repaints
 forever, fills the kernel log with `sprdfb_pan_display: Invalid Device status`
 and burns a core. Remove it from the `boot` runlevel if the phone is headless.
