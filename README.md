@@ -189,7 +189,9 @@ echo nameserver 1.1.1.1 | sudo tee /etc/resolv.conf
 sudo apk update
 ```
 
-These rules vanish on reboot, which is fine. They are scaffolding for the next step.
+These rules vanish on reboot, which is fine. They are scaffolding for the next step. If you
+later decide the cable should be the permanent uplink, see
+[Optional: route the phone's internet over USB](#optional-route-the-phones-internet-over-usb).
 
 ## Step 7: Connect to WiFi
 
@@ -534,7 +536,10 @@ cat /sys/class/power_supply/battery/status   # becomes "Not charging"
 ```
 
 This is the same mechanism as One UI's "Protect battery". Writing `0` removes the cap. If
-your device lacks `batt_full_capacity`, look for `store_mode` in the same directory.
+your device lacks `batt_full_capacity`, look for `store_mode` in the same directory. The
+value is a knob, not a constant: 60 is the least-wear point, and anything up to 70 trades a
+little longevity for extra headroom during power cuts. Change it at runtime by writing the
+same file, and keep the boot script in sync.
 
 Other vendors expose different paths. Check `ls /sys/class/power_supply/battery/`.
 
@@ -767,6 +772,59 @@ to schedule containers that the main phone already runs with RAM to spare, and e
 node hop would cross the J3's 2.4 GHz radio while the S10+ has 5 GHz. You would pay
 orchestration overhead for negative capacity. Old phones are worth adding as second copies
 of small, stateless services — DNS, and little else — not as a compute pool.
+
+## Optional: route the phone's internet over USB
+
+Step 6 shared the desktop's connection as throwaway scaffolding. Made permanent, the cable
+becomes the phone's uplink: latency roughly halves (no 2.4 GHz airtime shared with every
+client in the house) and the WiFi radio is left doing exactly one job. WiFi stays
+configured as in Steps 7–8 — it remains the address your clients resolve against and the
+automatic fallback when the cable or the desktop goes away.
+
+On the phone, add a second default route with a better metric than the DHCP one:
+
+```sh
+printf '#!/bin/sh\n# default route via USB; wlan0 (metric ~319) remains as fallback\n(for i in $(seq 30); do ip route add default via 172.16.42.2 metric 100 2>/dev/null && break; sleep 2; done) &\n' \
+  | sudo tee /etc/local.d/usb-inet.start
+sudo chmod 755 /etc/local.d/usb-inet.start
+sudo sh /etc/local.d/usb-inet.start
+```
+
+The retry loop covers the boot window where `ncm0` is not configured yet. The route wins
+over `wlan0` while the USB link is up and disappears with it, so losing the desktop means
+slower internet, not no internet. DNS replies to the LAN keep leaving through `wlan0`
+either way: the local subnet is a connected route, which always beats a default route.
+
+On the desktop, Step 6's iptables commands do not survive a reboot. Persist forwarding and
+NAT through whatever actually owns your firewall — on this desktop that is ufw:
+
+```sh
+sudo ufw route allow from 172.16.42.0/24
+sudo ufw route allow to 172.16.42.0/24
+```
+
+plus a masquerade block at the *top* of `/etc/ufw/before.rules` (before the `*filter`
+section), then `sudo ufw reload`:
+
+```
+*nat
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -s 172.16.42.0/24 -o enp5s0 -j MASQUERADE
+COMMIT
+```
+
+**The trap that looks like a dead DNS server.** ufw forwards ICMP out of the box and
+rejects everything else, so `ping 9.9.9.9` from the phone works while every forwarded TCP
+and UDP packet silently dies. AdGuard's encrypted upstreams then time out, queries hang,
+and the whole network loses name resolution — with the phone still pinging the world
+happily. Two lessons paid for in downtime: `systemctl is-active nftables firewalld` saying
+`inactive` proves nothing, because ufw programs the kernel through iptables-nft; and a
+forwarding test is only a test if it uses TCP or UDP, e.g. `nc -w 3 -z 9.9.9.9 853`. When
+in doubt, `nft list ruleset` as root shows who is really dropping packets.
+
+Roll the route out the way Step 16 teaches: apply, watch DNS from another machine, and be
+ready to `ip route del default via 172.16.42.2` — that single command restores the WiFi
+path instantly.
 
 ## Notes
 
