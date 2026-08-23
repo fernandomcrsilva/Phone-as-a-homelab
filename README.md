@@ -682,13 +682,17 @@ adb shell getprop ro.product.device
 | Answer | postmarketOS port | What it means |
 |---|---|---|
 | `j3ltetw` | `device/testing`, aarch64 | SM-J320YZ, Snapdragon 410, mainline kernel, flashes with `fastboot` |
-| `j3xnlte` | `device/archived`, armv7 | SM-J320F/FN, Exynos 3475, downstream; move it into `device/testing/` as in Step 1 |
+| `j3xnlte` | `device/archived`, armv7 | SM-J320FN, Spreadtrum SC8830, downstream; move it into `device/testing/` as in Step 1 |
+| `j3xlte` | none | SM-J320M/J320H, the same SC8830 family, but no aport of its own |
 | anything else | none | stop here, unless porting a device yourself is the project you wanted |
 
-The number on the box (SM-J320…) is not enough: the same marketing name shipped with three
-different SoCs and two CPU architectures. `ro.product.device` is the only answer that
-matches a `pmaports` folder. On an `armv7` device every command below is unchanged, the
-packages simply come from the `armv7` repository.
+The number on the box (SM-J320…) is not enough: the same marketing name shipped with two
+different SoC families and two CPU architectures. `ro.product.device` is the only answer
+that matches a `pmaports` folder, and a *neighbouring* codename does not count. A `j3xlte`
+shares its SoC with the archived `j3xnlte` aport and still needs its own kernel, DTB and
+partition layout, which is a porting project rather than an afternoon. On an `armv7` device
+that does have a port, every command below is unchanged: the packages simply come from the
+`armv7` repository.
 
 Then run Steps 1 to 8 on the second phone and stop there. It needs postmarketOS, WiFi, a
 reserved address and SSH. It does not need Samba, filebrowser, netdata or restic: the whole
