@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# The packaged service drives tailscaled through supervise-daemon, which loses
+# the process immediately on this armv7 build. start-stop-daemon keeps it.
+name="tailscaled"
+description="Tailscale node agent"
+command="/usr/sbin/tailscaled"
+command_args="--socket=/var/run/tailscale/tailscaled.sock --state=/var/lib/tailscale/tailscaled.state --no-logs-no-support"
+command_background="yes"
+pidfile="/run/tailscaled.pid"
+output_log="/var/log/tailscaled.log"
+error_log="/var/log/tailscaled.log"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	checkpath -d -m 0755 /var/run/tailscale
+	checkpath -d -m 0700 /var/lib/tailscale
+}

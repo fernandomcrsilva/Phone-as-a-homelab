@@ -1,0 +1,9 @@
+#!/bin/sh
+# Headless server: keep the panel dark. The phone has no use for its screen and
+# the backlight is a constant draw plus a light in the room.
+for f in /sys/class/backlight/*/brightness; do echo 0 > "$f" 2>/dev/null; done
+for f in /sys/class/backlight/*/bl_power; do echo 4 > "$f" 2>/dev/null; done
+echo 4 > /sys/class/graphics/fb0/blank 2>/dev/null
+# stop the kernel console from lighting it back up on every message
+[ -w /sys/module/kernel/parameters/consoleblank ] && echo 1 > /sys/module/kernel/parameters/consoleblank 2>/dev/null
+exit 0

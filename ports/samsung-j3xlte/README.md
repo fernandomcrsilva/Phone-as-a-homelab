@@ -8,8 +8,11 @@ Qualcomm), and neither boots on a J320M.
 SoC       Spreadtrum SC9830I (sharkls), armv7, 4x Cortex-A7
 RAM       1.4 GB          Storage  8 GB eMMC
 Board     rev07 (ro.revision=7)     Kernel  3.10.100 downstream
-WiFi      Spreadtrum SC2331 (SDIO + UART firmware loader)
+WiFi      Spreadtrum SC2331 (SDIO + UART firmware loader) — working
 ```
+
+Status: boots, WiFi associates and survives reboots, runs AdGuard Home as a
+second DNS resolver for the network.
 
 ## Using these aports
 
@@ -113,25 +116,68 @@ that collides with the same symbol in `drivers/misc/sdiodev/sdio_dev.c`.
 With that, `wlan0` and `p2p0` appear and `iw list` reports a real `phy0`. The
 chip itself still needs its firmware, and that part is unfinished — see below.
 
-## Unfinished: firmware load
+## Loading the firmware
 
-The firmware (`sc2331_fdl.bin`, `sc2331_fw.bin`, extracted from the stock
-Android `/system/etc/firmware`) is loaded by `/system/bin/download`, a stock
-Samsung binary. Strings in it show the sequence:
+The firmware is loaded by `/system/bin/download`, a stock Samsung binary, which
+runs under a minimal Android chroot in `/opt/andled`: the bionic linker plus
+`libc`, `libcutils`, `libm` and `libstdc++` from the same firmware dump, and
+`/dev`, `/proc`, `/sys` bind-mounted in. It powers the chip through
+`/dev/power_ctl`, pushes the FDL over `/dev/ttyS0` at 115200 with a BSL
+handshake, then writes the image through `/dev/download`.
 
-1. `/dev/power_ctl`, `ioctl(_IO('z',1))` — power on, with retries
-2. `/dev/ttyS0` at 115200 — BSL handshake (`CMD_CONNECT`, `DATA_START`,
-   `DATA_END`, `EXEC`), which is how the FDL actually reaches the chip
-3. `/dev/download` — the main image, in ≤129 KB writes
-4. `/proc/mdbg/loopcheck` — liveness
+Four things have to be right, and each one fails silently in a different way:
 
-Writing the images straight to `/dev/download` does not work: the write blocks
-forever on *SDIO dev not ready*, because the chip only joins the SDIO bus after
-the UART stage. The stock binary runs under a minimal Android chroot (bionic
-linker plus `libc/libcutils/libm/libstdc++` from the same firmware dump) and
-gets as far as the UART exchange, then trips over `marlin_sdio` already being
-registered by an earlier attempt.
+**The chroot needs `connectivity_calibration.ini` and `connectivity_configure.ini`**
+from the stock `/system/etc`. Without them the loader still exits zero, but it
+only writes a 4 KB calibration block — the kernel log shows a single
+`sprd_download_sdio_write size: 4096` instead of the 128 KB blocks of a real
+transfer. The chip then answers scans and rejects every association, because
+receive works and transmit is uncalibrated.
 
-Current state: the driver sends commands and every one times out with
-`rsp timeout`, so the command channel is not up. What is left is running the
-stock loader once, on a clean boot, before anything else touches the chip.
+**The first attempt after a cold boot always fails.** It resets the chip, sets
+the UART to 115200, then powers it back down. Calling `wcnctl on` and running
+the loader again succeeds. The service retries up to four times and checks the
+kernel log for `sdio_write size: 131080` to know a full transfer happened.
+
+**Bind the driver after the chip is live, never before.** A driver bound to a
+dead chip stays registered, every command ends in `rsp timeout`, and the second
+`open()` of `/dev/download` fails with *marlin_sdio is already registered*.
+
+**The MAC address comes from a file.** `mac_addr_cfg()` reads
+`/data/misc/wifi/wifimac.txt` and calls `random_ether_addr()` when it is
+missing, so the interface gets a new locally-administered address on every
+load. The factory MAC is in the `efs` partition:
+
+```sh
+mount -o ro /dev/mmcblk0p17 /mnt/efs && cat /mnt/efs/wifi/.mac.info
+```
+
+Write it lowercase into `/data/misc/wifi/wifimac.txt` before binding the driver.
+
+`wcnctl.c` here is the small helper for the power ioctls (`_IO('z', 1..3)`),
+cross-compiled static for armv7.
+
+## Userspace quirks on a 3.10 kernel
+
+**wpa_supplicant.** The packaged service also starts a P2P device, which this
+driver does not implement, and then reports failure. A service that runs
+`wpa_supplicant -i wlan0 -D nl80211` alone works. The modern supplicant also
+logs `IEEE 802.11 element parse failed` against this driver; it is noise, the
+association still completes.
+
+**Ambient capabilities do not exist here.** They arrived in Linux 4.3. Any
+service run through `supervise-daemon --capabilities` — AdGuard Home's packaged
+init script, for one — dies before writing a log line. The fix is a plain
+`start-stop-daemon` plus the file capability on the binary:
+
+```sh
+setcap cap_net_bind_service=+eip /usr/bin/adguardhome
+```
+
+**Tailscale** has the mirror problem: its packaged service uses
+`supervise-daemon`, which loses `tailscaled` immediately on this build.
+`start-stop-daemon` with `command_background` keeps it running.
+
+**Do not blank the framebuffer while `msm-fb-refresher` runs.** It repaints
+forever, fills the kernel log with `sprdfb_pan_display: Invalid Device status`
+and burns a core. Remove it from the `boot` runlevel if the phone is headless.

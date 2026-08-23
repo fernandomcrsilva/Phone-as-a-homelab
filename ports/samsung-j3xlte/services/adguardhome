@@ -1,0 +1,35 @@
+#!/sbin/openrc-run
+# Replaces the packaged service, which runs AdGuard under supervise-daemon with
+# an ambient-capabilities set. Ambient caps arrived in Linux 4.3; this kernel is
+# 3.10, so the child dies before writing a single log line. A plain
+# start-stop-daemon plus the file capability on the binary works:
+#   setcap cap_net_bind_service=+eip /usr/bin/adguardhome
+name="AdGuard Home"
+description="Network-wide ads and trackers blocking DNS server"
+pidfile="/run/adguardhome.pid"
+_log="/var/log/adguardhome.log"
+
+depend() {
+	need net
+	after firewall
+	provide dns
+}
+
+start() {
+	ebegin "Starting AdGuard Home"
+	checkpath -f -o adguardhome:adguardhome "$_log"
+	start-stop-daemon --start --background --make-pidfile \
+		--pidfile "$pidfile" --user adguardhome:adguardhome \
+		--stdout "$_log" --stderr "$_log" \
+		--exec /usr/bin/adguardhome -- \
+		--no-check-update \
+		--work-dir /var/lib/adguardhome \
+		--config /var/lib/adguardhome/AdGuardHome.yaml
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping AdGuard Home"
+	start-stop-daemon --stop --pidfile "$pidfile" --retry 15
+	eend $?
+}

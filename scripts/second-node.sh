@@ -27,24 +27,25 @@ node() { timeout "${2:-120}" ssh "${SSH_OPTS[@]}" "$USER_NAME@$NODE" "$1"; }
 echo "== 1/3  watchdog =="
 # The main server cannot report its own death. This is the only job that has to
 # live on a different machine, which is the whole reason this node exists.
-node "sudo apk add curl >/dev/null 2>&1
+node "sudo apk add curl >/dev/null 2>&1 || { echo 'apk add curl failed'; exit 1; }
 cat <<'WATCH' | sudo tee /usr/local/bin/watch-primary >/dev/null
 #!/bin/sh
 # Alerts once per outage, not once per minute: the marker file is the state.
 TARGET=\"\${TARGET:-$PRIMARY}\"
 TOPIC=\"$TOPIC\"
 MARK=/run/primary-down
-if curl -sf -m 5 -o /dev/null \"http://\$TARGET:8080\"; then
-	[ -f \"\$MARK\" ] && {
-		curl -sf -d 'primary is back' \"https://ntfy.sh/\$TOPIC\" >/dev/null
+if curl -sf -m 12 -o /dev/null \"http://\$TARGET:8080\"; then
+	if [ -f \"\$MARK\" ]; then
+		curl -sf -m 20 -d 'primary is back' \"https://ntfy.sh/\$TOPIC\" >/dev/null
 		rm -f \"\$MARK\"
-	}
+	fi
 else
-	[ -f \"\$MARK\" ] || {
-		curl -sf -H 'Priority: high' -d 'primary is DOWN' \"https://ntfy.sh/\$TOPIC\" >/dev/null
+	if [ ! -f \"\$MARK\" ]; then
+		curl -sf -m 20 -H 'Priority: high' -d 'primary is DOWN' \"https://ntfy.sh/\$TOPIC\" >/dev/null
 		touch \"\$MARK\"
-	}
+	fi
 fi
+exit 0
 WATCH
 sudo chmod 755 /usr/local/bin/watch-primary
 echo '* * * * * /usr/local/bin/watch-primary' | sudo tee /etc/crontabs/root >/dev/null
@@ -55,19 +56,23 @@ echo watchdog ok"
 echo "== 2/3  tailscale =="
 # A second door into the LAN. When the main phone locks up, this is how you
 # reach the network without being at home.
-node "sudo apk add tailscale >/dev/null 2>&1
+node "sudo apk update >/dev/null 2>&1; sudo apk add tailscale >/dev/null 2>&1
 sudo rc-update add tailscale default >/dev/null 2>&1
 sudo rc-service tailscale start >/dev/null 2>&1
-sleep 3
-sudo tailscale up --hostname=j3node --accept-dns=false 2>&1 | tail -3"
+sleep 5
+sudo tailscale up --hostname=\"\$(hostname)\" --accept-dns=false 2>&1 | tail -3"
+echo "   (if tailscaled will not stay up, its packaged service uses"
+echo "    supervise-daemon; see ports/samsung-j3xlte/services/tailscaled)"
 
 echo "== 3/3  adguard =="
 # Copied from the primary rather than configured from scratch: identical
 # blocklists are what makes a second resolver safe. See the README section
 # "Optional: a second DNS node" for why.
-node "sudo apk add adguardhome >/dev/null 2>&1
+node "sudo apk update >/dev/null 2>&1; sudo apk add adguardhome >/dev/null 2>&1
 sudo rc-update add adguardhome default >/dev/null 2>&1
 echo adguard installed"
+echo "   (on a pre-4.3 kernel the packaged service dies on ambient"
+echo "    capabilities; see ports/samsung-j3xlte/services/adguardhome)"
 
 if [ -n "$PRIMARY" ]; then
 	echo "-- copying AdGuardHome.yaml from the primary"

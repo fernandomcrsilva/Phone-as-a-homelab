@@ -1,0 +1,52 @@
+#!/sbin/openrc-run
+# Boots the SC2331 WiFi chip with the stock Samsung loader, then binds the
+# in-kernel driver to the now-live chip.
+#
+# Three things this has to get right, each one learned the hard way:
+#  - the loader needs connectivity_calibration.ini in the chroot, or it skips
+#    the firmware transfer and only writes a 4 KB calibration block;
+#  - the first pass after a cold boot always fails the UART handshake and
+#    powers the chip back down, so the loop below retries;
+#  - the driver must be bound after the chip is live. Bound first, it registers
+#    against a dead chip and every command ends in "rsp timeout".
+name="wcn-firmware"
+description="Load SC2331 (marlin) WiFi firmware"
+
+depend() {
+	need localmount
+	before networking
+}
+
+start() {
+	ebegin "Loading SC2331 firmware"
+	for d in dev proc sys; do
+		mountpoint -q "/opt/andled/$d" && continue
+		case "$d" in
+			dev)  mount --bind /dev /opt/andled/dev ;;
+			proc) mount -t proc proc /opt/andled/proc ;;
+			sys)  mount -t sysfs sys /opt/andled/sys ;;
+		esac
+	done
+
+	local try=1
+	while [ "$try" -le 4 ]; do
+		/usr/local/bin/wcnctl on >/dev/null 2>&1
+		sleep 2
+		timeout 60 chroot /opt/andled /system/bin/download \
+			> /var/log/wcn-firmware.log 2>&1
+		sleep 2
+		# a full transfer shows up as 128 KB SDIO writes; anything else is the
+		# calibration-only pass and means the chip is not actually loaded
+		if dmesg | grep -q "sdio_write size: 131080"; then
+			einfo "firmware loaded on attempt $try"
+			break
+		fi
+		try=$((try + 1))
+		sleep 3
+	done
+
+	echo sc2331.0 > /sys/bus/platform/drivers/sc2331/bind 2>/dev/null
+	sleep 3
+	[ -d /sys/class/net/wlan0 ]
+	eend $? "wlan0 did not appear"
+}

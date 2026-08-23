@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# wpa_supplicant for wlan0 only. The packaged service also brings up a P2P
+# device, which this driver does not implement, and then reports failure.
+name="wpa-wlan0"
+description="WPA supplicant for wlan0"
+command="/usr/sbin/wpa_supplicant"
+command_args="-i wlan0 -D nl80211 -c /etc/wpa_supplicant/wpa_j3.conf"
+command_background="yes"
+pidfile="/run/wpa_supplicant-wlan0.pid"
+
+depend() {
+	need wcn-firmware
+	before net
+}
+
+start_post() {
+	local i=0
+	ebegin "Associating"
+	while [ $i -lt 30 ]; do
+		wpa_cli -i wlan0 status 2>/dev/null | grep -q "wpa_state=COMPLETED" && break
+		sleep 1
+		i=$((i + 1))
+	done
+	eend 0
+}
