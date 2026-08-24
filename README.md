@@ -804,10 +804,16 @@ of small, stateless services — DNS, and little else — not as a compute pool.
 ## Optional: route the phone's internet over USB
 
 Step 6 shared the desktop's connection as throwaway scaffolding. Made permanent, the cable
-becomes the phone's uplink: latency roughly halves (no 2.4 GHz airtime shared with every
-client in the house) and the WiFi radio is left doing exactly one job. WiFi stays
-configured as in Steps 7–8 — it remains the address your clients resolve against and the
-automatic fallback when the cable or the desktop goes away.
+carries the phone's traffic and leaves the WiFi radio doing one job. WiFi stays configured
+as in Steps 7–8: it remains the address your clients resolve against and the automatic
+fallback when the cable or the desktop goes away.
+
+**Do not expect this to speed up DNS.** Measured on this build, resolver latency was
+identical either way — median 20 ms, p90 32 ms on WiFi against 20 ms and 27 ms over the
+cable. `ping` does drop from 10 ms to 5 ms, which is what makes the idea look attractive,
+but a DNS query spends its time reaching the upstream resolver, not crossing the last hop.
+What the cable genuinely buys you is bulk throughput for Samba and backups, and airtime
+handed back to every other client in the house.
 
 > **Do not do this with a second phone plugged into the same desktop.** Every postmarketOS
 > device brings its USB interface up as `172.16.42.1`, so two phones on two USB ports are
@@ -818,17 +824,48 @@ automatic fallback when the cable or the desktop goes away.
 > upstream fails. On this build it cost a day of "the network is slow sometimes": the
 > resolver timed out on 21 of 25 uncached queries over USB and 0 of 25 over WiFi, same
 > AdGuard configuration. Check with `ip neigh | grep 172.16.42.1` — two lines with
-> different MACs means you have it. Fix the addressing before routing anything over the
-> cable, or leave the second phone on WiFi.
+> different MACs means you have it.
+>
+> On this desktop the culprit was a per-host route pinned in the second phone's
+> NetworkManager profile, which captured `172.16.42.1` for the wrong interface:
+>
+> ```sh
+> nmcli -f ipv4.routes connection show j3usb      # { ip = 172.16.42.1/32 }
+> nmcli connection modify j3usb -ipv4.routes "172.16.42.1/32"
+> nmcli connection up j3usb
+> ```
+>
+> With that gone, `172.16.42.1` follows the lower-metric `/24` and lands on the right phone.
+> The overlap itself remains: unplug that phone and the address belongs to the other one
+> again. Administer by the WiFi addresses, which are never ambiguous.
 
-On the phone, add a second default route with a better metric than the DHCP one:
+On the phone, add a second default route with a better metric than the DHCP one. Write it
+to a file rather than a `printf` one-liner, because the health check below is worth reading:
 
 ```sh
-printf '#!/bin/sh\n# default route via USB; wlan0 (metric ~319) remains as fallback\n(for i in $(seq 30); do ip route add default via 172.16.42.2 metric 100 2>/dev/null && break; sleep 2; done) &\n' \
-  | sudo tee /etc/local.d/usb-inet.start
+sudo tee /etc/local.d/usb-inet.start >/dev/null <<'EOF'
+#!/bin/sh
+# Default route over USB; wlan0 (metric ~319) stays as the automatic fallback.
+# The check is a TCP connect, not a ping: a duplicate 172.16.42.1 passes ICMP
+# happily while resetting every TCP connection, so a ping-based check installs
+# exactly the broken route that takes DNS down. No TCP, no route, stay on WiFi.
+(
+  for i in $(seq 30); do
+    ip route add default via 172.16.42.2 metric 100 2>/dev/null || { sleep 2; continue; }
+    nc -w 3 -z 9.9.9.9 853 && break
+    ip route del default via 172.16.42.2
+    sleep 2
+  done
+) &
+EOF
 sudo chmod 755 /etc/local.d/usb-inet.start
 sudo sh /etc/local.d/usb-inet.start
 ```
+
+Verify both halves, not just the one that works. Delete the route and run the script: it
+should come back. Then point the check at an unreachable address (`192.0.2.1`, reserved for
+documentation) and run it again: the route must stay *absent*. A guard nobody tested is a
+guard you do not have.
 
 The retry loop covers the boot window where `ncm0` is not configured yet. The route wins
 over `wlan0` while the USB link is up and disappears with it, so losing the desktop means
