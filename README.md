@@ -790,6 +790,18 @@ client in the house) and the WiFi radio is left doing exactly one job. WiFi stay
 configured as in Steps 7–8 — it remains the address your clients resolve against and the
 automatic fallback when the cable or the desktop goes away.
 
+> **Do not do this with a second phone plugged into the same desktop.** Every postmarketOS
+> device brings its USB interface up as `172.16.42.1`, so two phones on two USB ports are
+> two hosts answering to one address, on two interfaces sharing one `/24`. Outbound packets
+> still leave the right phone, but the desktop delivers the *replies* to whichever interface
+> wins the route lookup — often the wrong one. TCP dies with `connection reset by peer`
+> while ICMP keeps working, so `ping` says the link is perfect while every encrypted DNS
+> upstream fails. On this build it cost a day of "the network is slow sometimes": the
+> resolver timed out on 21 of 25 uncached queries over USB and 0 of 25 over WiFi, same
+> AdGuard configuration. Check with `ip neigh | grep 172.16.42.1` — two lines with
+> different MACs means you have it. Fix the addressing before routing anything over the
+> cable, or leave the second phone on WiFi.
+
 On the phone, add a second default route with a better metric than the DHCP one:
 
 ```sh
