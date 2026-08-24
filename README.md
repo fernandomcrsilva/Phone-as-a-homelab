@@ -389,14 +389,11 @@ it again. The keys that matter:
 
 ```yaml
 dns:
-  upstream_dns:
-    - https://dns.quad9.net/dns-query  # "secured": malware blocklist + DNSSEC validation
-    - tls://dns.quad9.net              # same operator over DoT, survives DoH being blocked
-  fallback_dns:                        # plain, used only when the encrypted ones fail
-    - 9.9.9.9
+  upstream_dns:                        # plain UDP, see "encrypted upstreams" below
+    - 9.9.9.9                          # Quad9 "secured": malware blocklist + DNSSEC
     - 149.112.112.112
   bootstrap_dns: [9.9.9.9, 149.112.112.112, 2620:fe::fe, 2620:fe::9]
-  enable_dnssec: true
+  enable_dnssec: true                  # validated locally, whatever the transport
   cache_size: 33554432                 # 32 MB; the 4 MB default is nothing
   cache_ttl_min: 60                    # keeps TTL-5s records from hammering the upstream
   cache_optimistic: true               # answer from stale cache, refresh in background
@@ -415,9 +412,31 @@ querylog:
 ```
 
 The wizard's default upstream, `dns10.quad9.net`, is Quad9's *unsecured* endpoint: no
-malware blocking, no DNSSEC validation. `dns.quad9.net` gives you both and costs nothing.
-A single upstream is also a single point of failure, hence the second one and the plain
-fallback, which only gets used when the encrypted pair is unreachable.
+malware blocking, no DNSSEC validation. The `9.9.9.9` pair above is the *secured* one and
+gives you both. A single upstream is also a single point of failure, hence the second
+address.
+
+**Encrypted upstreams cost more than they look like they cost.** DoH and DoT are the
+obvious choice and this build ran them for weeks: `https://dns.quad9.net/dns-query` plus
+`tls://dns.quad9.net`. Median latency looks fine that way, which is why the problem hides.
+The damage is in the tail, where TLS handshakes on a phone-class CPU land:
+
+| p90 / worst case | DoH + DoT | plain UDP |
+|---|---|---|
+| Galaxy S10+ | 75 ms / 104 ms | **23 ms / 63 ms** |
+| Galaxy J3 2016 | 75 ms / 269 ms | **34 ms / 73 ms** |
+
+Medians barely moved (26 → 25 ms on the J3). Only the tail changed, and the tail is what
+gets experienced as "the network is weird sometimes". Measure with *random* subdomains —
+`$RANDOM.example.com` — because any repeated name is answered from cache and every resolver
+looks equally fast.
+
+What you give up is real but narrower than it sounds: your ISP can see which names you look
+up again. What you keep is everything else — `9.9.9.9` is still Quad9's malware-blocking
+endpoint, and `enable_dnssec: true` validates locally regardless of transport, which you can
+prove with `nslookup dnssec-failed.org <phone>` returning SERVFAIL. If the privacy of the
+query itself matters more to you than the tail, keep the encrypted upstreams: the tradeoff
+is the point, not the recommendation.
 
 **The query log is not the problem, the disk writes are.** Every guide tells you to turn it
 off, and then you have no way to answer "why doesn't this site load" on the one evening it
