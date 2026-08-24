@@ -826,18 +826,35 @@ handed back to every other client in the house.
 > AdGuard configuration. Check with `ip neigh | grep 172.16.42.1` — two lines with
 > different MACs means you have it.
 >
-> On this desktop the culprit was a per-host route pinned in the second phone's
-> NetworkManager profile, which captured `172.16.42.1` for the wrong interface:
+> On this desktop the first culprit was a per-host route pinned in the second phone's
+> NetworkManager profile, capturing `172.16.42.1` for the wrong interface:
 >
 > ```sh
 > nmcli -f ipv4.routes connection show j3usb      # { ip = 172.16.42.1/32 }
 > nmcli connection modify j3usb -ipv4.routes "172.16.42.1/32"
-> nmcli connection up j3usb
 > ```
 >
-> With that gone, `172.16.42.1` follows the lower-metric `/24` and lands on the right phone.
-> The overlap itself remains: unplug that phone and the address belongs to the other one
-> again. Administer by the WiFi addresses, which are never ambiguous.
+> **Removing it is not enough, and believing otherwise is how this bites you twice.** With
+> the pinned route gone the address follows the lower-metric `/24`, which looks fixed —
+> until something reboots. NetworkManager hands out route metrics in order of activation,
+> so the phone that comes back last gets the *higher* metric and loses the address. Rebooting
+> the server was enough to flip 102/103 into 104/103 and hand `172.16.42.1` back to the wrong
+> phone, with 9 of 15 DNS queries timing out again. Two profiles sharing one subnet is the
+> actual defect; route order was never yours to rely on.
+>
+> Pin the metric on the phone that must own the subnet, and stop the other profile from
+> coming up on its own:
+>
+> ```sh
+> nmcli connection modify pmos ipv4.route-metric 90
+> nmcli connection modify j3usb connection.autoconnect no
+> nmcli connection down j3usb
+> ```
+>
+> That leaves exactly one route to `172.16.42.0/24` and no ARP ambiguity, verified across two
+> reboots. The second phone keeps its profile for rescue work — `nmcli connection up j3usb`
+> when its WiFi is what broke — and reaches everything else over WiFi meanwhile. Administer
+> by the WiFi addresses regardless: they are never ambiguous.
 
 On the phone, add a second default route with a better metric than the DHCP one. Write it
 to a file rather than a `printf` one-liner, because the health check below is worth reading:
